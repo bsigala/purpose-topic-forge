@@ -62,6 +62,9 @@
     textarea{resize:vertical;min-height:100px;}
     .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;}
     .chip{padding:6px 12px;border:1px solid #D1D5DB;border-radius:999px;background:#fff;font-size:14px;cursor:pointer;user-select:none;}
+    .editable{outline:1px dashed #CBD5E1;border-radius:6px;padding:2px 4px;}
+    .editable:focus{outline:2px solid var(--accent);}
+    button:focus-visible,input:focus-visible,textarea:focus-visible,.chip:focus-visible{outline:3px solid var(--accent);outline-offset:2px;}
     .chip.active{background:var(--accent);border-color:var(--accent);color:#fff;}
     .progress{height:6px;background:#EDF2F7;border-radius:999px;overflow:hidden;margin-top:8px;}
     .bar{height:100%;background:linear-gradient(90deg,var(--accent),var(--teal));width:0%;}
@@ -141,6 +144,7 @@
       <button class="secondary" id="load">Load saved</button>
       <button class="ghost" id="clear">Clear saved</button>
     </div>
+    <p id="statusMsg" class="muted" role="status" aria-live="polite" style="margin-top:8px;"></p>
   </section>
 
   <!-- Question engine -->
@@ -154,7 +158,7 @@
       <div style="margin-left:auto;font-size:12px;color:var(--muted);"><span id="progressLabel">0%</span></div>
     </div>
     <div id="qbody"></div>
-    <div class="progress"><div class="bar" id="bar"></div></div>
+    <div class="progress" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="bar" id="bar"></div></div>
     <div class="controls" style="margin-top:16px;">
       <button class="secondary" id="prev">Back</button>
       <button id="next">Next</button>
@@ -164,8 +168,8 @@
 
   <!-- Results output -->
   <section class="card" id="results" hidden>
-    <h2>Your personalised synthesis</h2>
-    <p class="muted">Below are your preliminary purpose statements and derived topics.  Edit them if needed before exporting.</p>
+    <h2 tabindex="-1">Your personalised synthesis</h2>
+    <p class="muted">Below are your preliminary purpose statements and derived topics.  Click any statement, topic or question to edit it before exporting.</p>
     <div class="grid">
       <div>
         <h3>Purpose hypotheses</h3>
@@ -187,6 +191,7 @@
       <button class="secondary" id="save">Save progress</button>
       <button class="ghost" id="restart">Start over</button>
     </div>
+    <p id="resultsStatus" class="muted" role="status" aria-live="polite" style="margin-top:8px;"></p>
     <details>
       <summary>Why these questions?</summary>
       <p class="small" style="margin-top:8px;">The core prompts explore your childhood fascinations, energising activities, challenges, values and responsibilities.  Jung held that purpose emerges from integrating unconscious material with conscious life (individuation) and by following compelling calls (vocation).  Adaptive follow‑ups surface overlooked interests.  The synthesis translates your reflections into neutral, informative topics, researchable questions and simple patterns you can teach.</p>
@@ -194,7 +199,7 @@
   </section>
 
   <footer>
-    <p><strong>Instructor notes:</strong> Primary Jungian anchors for this exercise include his statement that “the sole purpose of human existence is to kindle a light in the darkness of mere being” from <em>Memories, Dreams, Reflections</em>【303496181562033†L13-L20】 and his view that neuroses can be understood from both causal and teleological standpoints【887644235064197†L2269-L2273】.  These support the focus on consciousness and forward‑looking direction.</p>
+    <p><strong>Instructor notes:</strong> Primary Jungian anchors for this exercise include his statement that “the sole purpose of human existence is to kindle a light in the darkness of mere being” from <em>Memories, Dreams, Reflections</em> and his view that neuroses can be understood from both causal and teleological standpoints.  These support the focus on consciousness and forward‑looking direction.</p>
   </footer>
 </main>
 
@@ -300,10 +305,15 @@ function createChips(options, initial = []) {
     btn.className = 'chip';
     btn.textContent = opt;
     if (initial.includes(opt)) btn.classList.add('active');
+    btn.setAttribute('aria-pressed', initial.includes(opt) ? 'true' : 'false');
     btn.onclick = () => {
       btn.classList.toggle('active');
     };
     container.appendChild(btn);
+  });
+  // Keep aria-pressed in sync after any chip handler (including single-select ones)
+  container.addEventListener('click', () => {
+    container.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', b.classList.contains('active') ? 'true' : 'false'));
   });
   container.getValue = () => Array.from(container.querySelectorAll('.chip.active')).map(el => el.textContent);
   container.setValue = vals => {
@@ -609,10 +619,40 @@ function renderQuestion() {
   qhintEl.textContent = q.hint || '';
   qbodyEl.innerHTML = '';
   currentGetter = q.render(qbodyEl, state.answers[q.id]);
+  // Accessibility: every field and chip group is named by the question title
+  qbodyEl.querySelectorAll('input, textarea, select').forEach(el => {
+    el.setAttribute('aria-labelledby', 'qtitle');
+    el.setAttribute('aria-describedby', 'qhint');
+  });
+  qbodyEl.querySelectorAll('.chips').forEach(c => {
+    c.setAttribute('role', 'group');
+    c.setAttribute('aria-labelledby', 'qtitle');
+    c.setAttribute('aria-describedby', 'qhint');
+  });
+  const firstField = qbodyEl.querySelector('input, textarea, button');
+  if (firstField) firstField.focus();
   const pct = Math.round(state.index / questions.length * 100);
   barEl.style.width = pct + '%';
   progressLabelEl.textContent = pct + '%';
+  const track = barEl.parentElement;
+  track.setAttribute('aria-valuenow', String(pct));
+  track.setAttribute('aria-valuetext', `Question ${state.index + 1} of ${questions.length}`);
   prevBtn.disabled = state.index === 0;
+  persist();
+}
+
+// Autosave answers and position after every move (stays on this device)
+function persist() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ answers: state.answers, index: state.index }));
+  } catch (e) { /* storage unavailable: Export still works */ }
+}
+
+function announce(msg) {
+  ['statusMsg', 'resultsStatus'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = msg;
+  });
 }
 
 // Advance to next question or finish
@@ -621,6 +661,7 @@ function nextQuestion(skip = false) {
   if (!skip) {
     state.answers[q.id] = currentGetter();
   }
+  persist();
   if (state.index < questions.length - 1) {
     state.index++;
     renderQuestion();
@@ -640,7 +681,10 @@ function prevQuestion() {
 // Begin the questionnaire
 function begin() {
   questions = [...coreQuestions];
-  state.index = 0;
+  // Follow-up questions are rebuilt from the answers each time
+  delete state.answers._adapted;
+  state.index = Math.min(Math.max(state.resumeIndex || 0, 0), coreQuestions.length - 1);
+  state.resumeIndex = 0;
   introSection.hidden = true;
   resultsSection.hidden = true;
   engineSection.hidden = false;
@@ -649,7 +693,8 @@ function begin() {
 
 // Save state to localStorage
 function saveProgress() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ answers: state.answers }));
+  persist();
+  announce('Progress saved on this device.');
   const badge = document.createElement('span');
   badge.className = 'badge good';
   badge.textContent = 'Saved';
@@ -664,7 +709,8 @@ function loadProgress() {
   try {
     const data = JSON.parse(saved);
     state.answers = data.answers || {};
-    alert('Saved progress loaded. Click “Begin” to resume.');
+    state.resumeIndex = data.index || 0;
+    announce('Saved answers loaded. Click Begin to pick up where you left off.');
   } catch(err) {
     console.error(err);
   }
@@ -839,6 +885,8 @@ function synthesize() {
     div.innerHTML = `<strong>${pattern} pattern — ${seed}</strong><br><span class="muted">Audience line: ${audLine}</span><br><span class="small">${body}</span>`;
     outlinesEl.appendChild(div);
   });
+  makeEditable();
+  document.getElementById('results').querySelector('h2').focus();
 }
 
 function combinedText() {
@@ -846,6 +894,17 @@ function combinedText() {
 }
 
 // Export summary as text
+function makeEditable() {
+  [['hypotheses', 'Purpose hypothesis'], ['seeds', 'Topic seed'], ['rqs', 'Research question']].forEach(([id, label]) => {
+    document.querySelectorAll('#' + id + ' li').forEach((li, i) => {
+      li.contentEditable = 'true';
+      li.setAttribute('role', 'textbox');
+      li.setAttribute('aria-label', `${label} ${i + 1} (editable)`);
+      li.classList.add('editable');
+    });
+  });
+}
+
 function exportSummary() {
   const name = (state.answers.name || 'student').replace(/\s+/g,'_');
   const lines = [];
@@ -900,6 +959,8 @@ if (saved) {
   try {
     const parsed = JSON.parse(saved);
     state.answers = parsed.answers || {};
+    state.resumeIndex = parsed.index || 0;
+    announce('Welcome back. Your saved answers are ready; click Begin to continue.');
   } catch(e) {}
 }
 </script>
