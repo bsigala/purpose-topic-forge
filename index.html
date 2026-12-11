@@ -642,10 +642,40 @@ function renderQuestion() {
 }
 
 // Autosave answers and position after every move (stays on this device)
+const EDIT_LISTS = ['hypotheses', 'seeds', 'rqs'];
+
+// Fingerprint of the answers, so saved edits only reapply to the same synthesis
+function answersKey() {
+  const a = Object.assign({}, state.answers);
+  delete a._adapted;
+  return JSON.stringify(a);
+}
+
 function persist() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ answers: state.answers, index: state.index }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ answers: state.answers, index: state.index, edits: state.edits || null }));
   } catch (e) { /* storage unavailable: Export still works */ }
+}
+
+// Capture edited synthesis text (statements, seeds, research questions)
+function captureEdits() {
+  const lists = {};
+  EDIT_LISTS.forEach(id => {
+    lists[id] = Array.from(document.querySelectorAll('#' + id + ' li')).map(li => li.textContent);
+  });
+  state.edits = { key: answersKey(), lists };
+}
+
+// Reapply saved edits if they belong to these same answers
+function applyEdits() {
+  const e = state.edits;
+  if (!e || e.key !== answersKey()) { state.edits = null; return; }
+  EDIT_LISTS.forEach(id => {
+    const saved = e.lists[id] || [];
+    document.querySelectorAll('#' + id + ' li').forEach((li, i) => {
+      if (typeof saved[i] === 'string') li.textContent = saved[i];
+    });
+  });
 }
 
 function announce(msg) {
@@ -693,6 +723,7 @@ function begin() {
 
 // Save state to localStorage
 function saveProgress() {
+  if (!resultsSection.hidden) captureEdits();
   persist();
   announce('Progress saved on this device.');
   const badge = document.createElement('span');
@@ -710,6 +741,7 @@ function loadProgress() {
     const data = JSON.parse(saved);
     state.answers = data.answers || {};
     state.resumeIndex = data.index || 0;
+    state.edits = data.edits || null;
     announce('Saved answers loaded. Click Begin to pick up where you left off.');
   } catch(err) {
     console.error(err);
@@ -885,6 +917,7 @@ function synthesize() {
     div.innerHTML = `<strong>${pattern} pattern — ${seed}</strong><br><span class="muted">Audience line: ${audLine}</span><br><span class="small">${body}</span>`;
     outlinesEl.appendChild(div);
   });
+  applyEdits();
   makeEditable();
   document.getElementById('results').querySelector('h2').focus();
 }
@@ -901,6 +934,7 @@ function makeEditable() {
       li.setAttribute('role', 'textbox');
       li.setAttribute('aria-label', `${label} ${i + 1} (editable)`);
       li.classList.add('editable');
+      li.addEventListener('input', () => { captureEdits(); persist(); });
     });
   });
 }
@@ -950,7 +984,10 @@ skipBtn.onclick = () => nextQuestion(true);
 saveBtn.onclick = () => saveProgress();
 exportBtn.onclick = () => exportSummary();
 restartBtn.onclick = () => {
-  if (confirm('Start over and clear current session?')) location.reload();
+  if (confirm('Start over and clear current session?')) {
+    try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+    location.reload();
+  }
 };
 
 // Prefill answers from saved state, if any
@@ -960,6 +997,7 @@ if (saved) {
     const parsed = JSON.parse(saved);
     state.answers = parsed.answers || {};
     state.resumeIndex = parsed.index || 0;
+    state.edits = parsed.edits || null;
     announce('Welcome back. Your saved answers are ready; click Begin to continue.');
   } catch(e) {}
 }
