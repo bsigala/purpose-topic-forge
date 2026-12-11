@@ -654,7 +654,10 @@ function answersKey() {
 function persist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ answers: state.answers, index: state.index, edits: state.edits || null }));
-  } catch (e) { /* storage unavailable: Export still works */ }
+    return true;
+  } catch (e) {
+    return false; // storage unavailable or full: Export still works
+  }
 }
 
 // Capture edited synthesis text (statements, seeds, research questions)
@@ -709,12 +712,29 @@ function prevQuestion() {
 }
 
 // Begin the questionnaire
+// Follow-up questions chosen from the interest areas detected in the answers
+function buildAdaptives() {
+  const combined = [state.answers.childhood, state.answers.flow, state.answers.topics, state.answers.speak30, state.answers.rolemodel, state.answers.teach].filter(Boolean).join(' ');
+  return detectCategories(combined).map(cat => {
+    const tmpl = adaptivePrompts[cat];
+    return { id: 'adaptive_' + cat, title: tmpl.title, hint: tmpl.hint, render: tmpl.render };
+  });
+}
+
 function begin() {
-  questions = [...coreQuestions];
-  // Follow-up questions are rebuilt from the answers each time
-  delete state.answers._adapted;
-  state.index = Math.min(Math.max(state.resumeIndex || 0, 0), coreQuestions.length - 1);
+  const saved = Math.max(state.resumeIndex || 0, 0);
   state.resumeIndex = 0;
+  delete state.answers._adapted;
+  questions = [...coreQuestions];
+  if (saved >= coreQuestions.length) {
+    // Resume inside the follow-up questions: rebuild them from the answers
+    const adaptives = buildAdaptives();
+    if (adaptives.length) {
+      questions = [...coreQuestions, ...adaptives];
+      state.answers._adapted = true;
+    }
+  }
+  state.index = Math.min(saved, questions.length - 1);
   introSection.hidden = true;
   resultsSection.hidden = true;
   engineSection.hidden = false;
@@ -724,8 +744,9 @@ function begin() {
 // Save state to localStorage
 function saveProgress() {
   if (!resultsSection.hidden) captureEdits();
-  persist();
-  announce('Progress saved on this device.');
+  announce(persist()
+    ? 'Progress saved on this device.'
+    : 'Could not save in this browser (storage may be full or blocked). Use Export summary to keep your work.');
   const badge = document.createElement('span');
   badge.className = 'badge good';
   badge.textContent = 'Saved';
@@ -788,23 +809,14 @@ function detectCategories(text) {
 function synthesize() {
   // Determine if adaptives have been asked
   if (!state.answers._adapted) {
-    const combined = [state.answers.childhood, state.answers.flow, state.answers.topics, state.answers.speak30, state.answers.rolemodel, state.answers.teach].filter(Boolean).join(' ');
-    const cats = detectCategories(combined);
-    // Build new question list with adaptives appended
-    const adaptives = cats.map(cat => {
-      const tmpl = adaptivePrompts[cat];
-      return {
-        id: 'adaptive_' + cat,
-        title: tmpl.title,
-        hint: tmpl.hint,
-        render: tmpl.render
-      };
-    });
+    const adaptives = buildAdaptives();
     questions = [...coreQuestions, ...adaptives];
     state.answers._adapted = true;
-    state.index = coreQuestions.length;
-    renderQuestion();
-    return;
+    if (adaptives.length) {
+      state.index = coreQuestions.length;
+      renderQuestion();
+      return;
+    }
   }
   // Final synthesis
   engineSection.hidden = true;
